@@ -1,0 +1,1150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Aikar — Autonomous Spark on Kubernetes optimization</title>
+<meta name="description" content="Autonomous Spark-on-Kubernetes optimization. Spark-aware tuning, K8s-native execution, storage layer cleanup. Cut your bill 30–50%. You only pay from savings." />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&family=Manrope:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0a0a0a;
+    --bg-surface: #111111;
+    --bg-elevated: #161616;
+    --border: #1f1f1f;
+    --border-bright: #2a2a2a;
+    --text: #f5f5f4;
+    --text-muted: #a8a29e;
+    --text-dim: #57534e;
+    --accent: #f5b945;
+    --accent-soft: rgba(245, 185, 69, 0.08);
+    --accent-text: #fbbf24;
+    --danger: #f87171;
+    --success: #86efac;
+
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-body: 'Manrope', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+    --max: 1200px;
+    --pad: clamp(20px, 5vw, 48px);
+  }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-weight: 400;
+    line-height: 1.55;
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  /* Subtle grid background */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(255,255,255,0.015) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,0.015) 1px, transparent 1px);
+    background-size: 64px 64px;
+    pointer-events: none;
+    z-index: 0;
+    mask-image: radial-gradient(ellipse at top, black 40%, transparent 80%);
+  }
+
+  .container { max-width: var(--max); margin: 0 auto; padding: 0 var(--pad); position: relative; z-index: 1; }
+
+  /* === NAV === */
+  nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(10,10,10,0.7);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px var(--pad);
+    max-width: var(--max);
+    margin: 0 auto;
+  }
+  .logo {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 22px;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo-mark {
+    width: 22px; height: 22px;
+    border-radius: 4px;
+    background: var(--accent);
+    position: relative;
+  }
+  .logo-mark::after {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    background: var(--bg);
+    border-radius: 2px;
+  }
+  .logo-mark::before {
+    content: '';
+    position: absolute;
+    width: 6px; height: 6px;
+    background: var(--accent);
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 1px;
+  }
+  .nav-links { display: flex; gap: 28px; align-items: center; }
+  .nav-links a {
+    color: var(--text-muted);
+    font-size: 14px;
+    text-decoration: none;
+    transition: color 0.2s;
+  }
+  .nav-links a:hover { color: var(--text); }
+  .nav-cta {
+    padding: 8px 16px !important;
+    background: var(--text);
+    color: var(--bg) !important;
+    border-radius: 6px;
+    font-weight: 500;
+    transition: background 0.2s !important;
+  }
+  .nav-cta:hover { background: var(--accent) !important; color: var(--bg) !important; }
+  @media (max-width: 720px) {
+    .nav-links .hide-mobile { display: none; }
+  }
+
+  /* === SECTION SCAFFOLDING === */
+  section { padding: 100px 0; position: relative; }
+  @media (max-width: 720px) { section { padding: 64px 0; } }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .eyebrow::before {
+    content: '';
+    width: 24px;
+    height: 1px;
+    background: var(--accent);
+  }
+
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.02em; line-height: 1.05; }
+  h2 {
+    font-size: clamp(36px, 5vw, 60px);
+    margin-bottom: 24px;
+    max-width: 900px;
+  }
+  h2 em { font-style: italic; color: var(--accent-text); }
+  h3 { font-size: 22px; font-weight: 500; margin-bottom: 12px; letter-spacing: -0.01em; }
+
+  .lede {
+    font-size: clamp(17px, 1.7vw, 19px);
+    color: var(--text-muted);
+    max-width: 680px;
+    line-height: 1.6;
+  }
+
+  /* === HERO === */
+  .hero {
+    padding: 80px 0 120px;
+    position: relative;
+  }
+  .hero-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 14px 6px 8px;
+    border: 1px solid var(--border-bright);
+    border-radius: 100px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 36px;
+    background: var(--bg-surface);
+  }
+  .hero-tag-dot {
+    width: 6px; height: 6px;
+    background: var(--success);
+    border-radius: 50%;
+    box-shadow: 0 0 0 4px rgba(134,239,172,0.15);
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 4px rgba(134,239,172,0.15); }
+    50% { box-shadow: 0 0 0 8px rgba(134,239,172,0.05); }
+  }
+
+  .hero h1 {
+    font-size: clamp(48px, 8vw, 96px);
+    font-weight: 400;
+    letter-spacing: -0.035em;
+    line-height: 0.98;
+    margin-bottom: 32px;
+    max-width: 1100px;
+  }
+  .hero h1 .accent {
+    color: var(--accent-text);
+    font-style: italic;
+    font-feature-settings: 'ss01';
+  }
+  .hero h1 .strike { text-decoration: line-through; text-decoration-color: var(--text-dim); text-decoration-thickness: 2px; color: var(--text-dim); }
+
+  .hero-sub {
+    font-size: clamp(17px, 1.8vw, 20px);
+    color: var(--text-muted);
+    max-width: 640px;
+    line-height: 1.55;
+    margin-bottom: 48px;
+  }
+  .hero-cta-row {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .btn-primary, .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 22px;
+    border-radius: 8px;
+    font-family: var(--font-body);
+    font-weight: 500;
+    font-size: 15px;
+    text-decoration: none;
+    cursor: pointer;
+    border: none;
+    transition: all 0.2s ease;
+  }
+  .btn-primary {
+    background: var(--accent);
+    color: #1a1a1a;
+  }
+  .btn-primary:hover { background: var(--accent-text); transform: translateY(-1px); }
+  .btn-secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border-bright);
+  }
+  .btn-secondary:hover { border-color: var(--text-muted); background: var(--bg-surface); }
+  .arrow { font-family: var(--font-mono); font-weight: 400; transition: transform 0.2s; }
+  .btn-primary:hover .arrow { transform: translateX(2px); }
+
+  /* Hero stat ticker */
+  .hero-ticker {
+    margin-top: 80px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    padding: 24px 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 24px;
+  }
+  @media (max-width: 720px) {
+    .hero-ticker { grid-template-columns: repeat(2, 1fr); gap: 32px 24px; }
+  }
+  .ticker-item .ticker-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 8px;
+  }
+  .ticker-item .ticker-value {
+    font-family: var(--font-display);
+    font-size: clamp(28px, 3.5vw, 38px);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    line-height: 1;
+  }
+  .ticker-item .ticker-value .unit { color: var(--text-dim); font-size: 0.6em; font-family: var(--font-mono); font-weight: 400; }
+
+  /* === PROBLEM SECTION === */
+  .problem-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1px;
+    background: var(--border);
+    margin-top: 64px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  @media (max-width: 900px) {
+    .problem-grid { grid-template-columns: 1fr; }
+  }
+  .problem-card {
+    background: var(--bg);
+    padding: 36px 32px;
+  }
+  .problem-card .pc-stat {
+    font-family: var(--font-display);
+    font-size: 52px;
+    font-weight: 500;
+    color: var(--accent-text);
+    letter-spacing: -0.03em;
+    line-height: 1;
+    margin-bottom: 16px;
+  }
+  .problem-card .pc-stat .small { font-size: 28px; vertical-align: top; margin-left: 2px; }
+  .problem-card h4 {
+    font-family: var(--font-body);
+    font-weight: 500;
+    font-size: 16px;
+    margin-bottom: 10px;
+    color: var(--text);
+  }
+  .problem-card p {
+    font-size: 14px;
+    color: var(--text-muted);
+    line-height: 1.6;
+  }
+
+  /* === SOLUTION === */
+  .pillars {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+    margin-top: 56px;
+  }
+  @media (max-width: 900px) {
+    .pillars { grid-template-columns: 1fr; }
+  }
+  .pillar {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 32px;
+    transition: border-color 0.2s, transform 0.2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .pillar:hover { border-color: var(--border-bright); transform: translateY(-2px); }
+  .pillar-num {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+    margin-bottom: 20px;
+    display: block;
+  }
+  .pillar h3 { margin-bottom: 14px; }
+  .pillar p {
+    font-size: 14px;
+    color: var(--text-muted);
+    margin-bottom: 24px;
+    line-height: 1.6;
+  }
+  .pillar ul {
+    list-style: none;
+    border-top: 1px solid var(--border);
+    padding-top: 20px;
+  }
+  .pillar li {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+    padding: 8px 0;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .pillar li::before {
+    content: '+';
+    color: var(--accent);
+    font-weight: 500;
+  }
+
+  /* === HOW IT WORKS === */
+  .steps {
+    margin-top: 56px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .step {
+    display: grid;
+    grid-template-columns: 140px 1fr 200px;
+    align-items: start;
+    padding: 32px;
+    border-bottom: 1px solid var(--border);
+    transition: background 0.2s;
+  }
+  .step:last-child { border-bottom: none; }
+  .step:hover { background: var(--bg-surface); }
+  @media (max-width: 900px) {
+    .step { grid-template-columns: 1fr; gap: 16px; padding: 28px 24px; }
+  }
+  .step-num {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .step-num strong {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 36px;
+    color: var(--accent-text);
+    font-weight: 500;
+    margin-bottom: 8px;
+    letter-spacing: -0.02em;
+  }
+  .step-content h3 {
+    font-size: 24px;
+    margin-bottom: 10px;
+  }
+  .step-content p {
+    color: var(--text-muted);
+    font-size: 15px;
+    line-height: 1.6;
+    max-width: 560px;
+  }
+  .step-meta {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    letter-spacing: 0.04em;
+    line-height: 1.7;
+  }
+  .step-meta .badge {
+    display: inline-block;
+    padding: 3px 8px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border-radius: 4px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 8px;
+  }
+
+  /* === OUTCOMES === */
+  .outcomes-wrap {
+    margin-top: 56px;
+    background: linear-gradient(135deg, var(--bg-surface), var(--bg-elevated));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 56px 48px;
+    position: relative;
+    overflow: hidden;
+  }
+  @media (max-width: 720px) { .outcomes-wrap { padding: 40px 24px; } }
+  .outcomes-wrap::before {
+    content: '';
+    position: absolute;
+    top: -50%; right: -10%;
+    width: 600px; height: 600px;
+    background: radial-gradient(circle, rgba(245, 185, 69, 0.06), transparent 60%);
+    pointer-events: none;
+  }
+  .outcomes-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 40px;
+    position: relative;
+  }
+  @media (max-width: 900px) { .outcomes-grid { grid-template-columns: 1fr; gap: 32px; } }
+  .outcome-item {
+    border-left: 2px solid var(--accent);
+    padding-left: 20px;
+  }
+  .outcome-num {
+    font-family: var(--font-display);
+    font-size: clamp(48px, 6vw, 72px);
+    font-weight: 500;
+    line-height: 0.95;
+    letter-spacing: -0.03em;
+    color: var(--text);
+    margin-bottom: 12px;
+  }
+  .outcome-num .pct { color: var(--accent-text); font-style: italic; }
+  .outcome-label {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    line-height: 1.5;
+  }
+
+  /* === PRICING === */
+  .pricing-card {
+    margin-top: 56px;
+    border: 1px solid var(--border-bright);
+    border-radius: 16px;
+    padding: 56px;
+    background: var(--bg-surface);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 56px;
+    align-items: center;
+  }
+  @media (max-width: 900px) {
+    .pricing-card { grid-template-columns: 1fr; padding: 40px 32px; gap: 36px; }
+  }
+  .pricing-headline {
+    font-family: var(--font-display);
+    font-size: clamp(48px, 5.5vw, 72px);
+    line-height: 1;
+    letter-spacing: -0.03em;
+    font-weight: 500;
+  }
+  .pricing-headline em {
+    font-style: italic;
+    color: var(--accent-text);
+  }
+  .pricing-details ul {
+    list-style: none;
+    margin-bottom: 24px;
+  }
+  .pricing-details li {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+  .pricing-details li:last-child { border-bottom: none; }
+  .pricing-details li .check {
+    color: var(--success);
+    font-family: var(--font-mono);
+  }
+  .pricing-details .yes { color: var(--text); }
+  .pricing-details .no { color: var(--text-dim); text-decoration: line-through; }
+
+  /* === SAFETY === */
+  .safety-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 20px;
+    margin-top: 56px;
+  }
+  @media (max-width: 720px) { .safety-grid { grid-template-columns: 1fr; } }
+  .safety-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 28px;
+    background: var(--bg-surface);
+  }
+  .safety-card .sc-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 14px;
+    display: block;
+  }
+  .safety-card h4 {
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 500;
+    margin-bottom: 10px;
+    letter-spacing: -0.01em;
+  }
+  .safety-card p {
+    font-size: 14px;
+    color: var(--text-muted);
+    line-height: 1.6;
+  }
+
+  /* === FAQ === */
+  .faq-list { margin-top: 48px; }
+  details {
+    border-bottom: 1px solid var(--border);
+    padding: 24px 0;
+    cursor: pointer;
+  }
+  details:first-child { border-top: 1px solid var(--border); }
+  summary {
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    transition: color 0.2s;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover { color: var(--accent-text); }
+  summary .plus {
+    font-family: var(--font-mono);
+    font-weight: 400;
+    color: var(--text-dim);
+    transition: transform 0.3s, color 0.2s;
+    font-size: 24px;
+  }
+  details[open] summary .plus { transform: rotate(45deg); color: var(--accent); }
+  details .answer {
+    padding-top: 16px;
+    color: var(--text-muted);
+    font-size: 15px;
+    line-height: 1.7;
+    max-width: 760px;
+  }
+
+  /* === CTA === */
+  .final-cta {
+    text-align: left;
+    padding: 120px 0;
+    border-top: 1px solid var(--border);
+  }
+  .final-cta h2 {
+    font-size: clamp(40px, 6vw, 80px);
+    margin-bottom: 32px;
+  }
+  .final-cta .cta-sub {
+    color: var(--text-muted);
+    font-size: 17px;
+    max-width: 540px;
+    margin-bottom: 40px;
+    line-height: 1.6;
+  }
+  .final-form {
+    display: flex;
+    gap: 12px;
+    max-width: 540px;
+    flex-wrap: wrap;
+  }
+  .final-form input {
+    flex: 1;
+    min-width: 240px;
+    padding: 14px 18px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-bright);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 15px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .final-form input:focus { border-color: var(--accent); }
+  .final-form input::placeholder { color: var(--text-dim); }
+
+  /* === FOOTER === */
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 40px 0;
+    color: var(--text-dim);
+    font-size: 13px;
+  }
+  .footer-inner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .footer-inner a { color: var(--text-muted); text-decoration: none; margin-right: 20px; }
+  .footer-inner a:hover { color: var(--text); }
+
+  /* Fade-in on load for hero */
+  .fade-in { opacity: 0; transform: translateY(8px); animation: fadeIn 0.8s ease forwards; }
+  .fade-in.d1 { animation-delay: 0.1s; }
+  .fade-in.d2 { animation-delay: 0.2s; }
+  .fade-in.d3 { animation-delay: 0.3s; }
+  .fade-in.d4 { animation-delay: 0.4s; }
+  @keyframes fadeIn { to { opacity: 1; transform: translateY(0); } }
+
+  /* === FILTER (who this is for) === */
+  .filter-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    margin-top: 48px;
+  }
+  @media (max-width: 720px) {
+    .filter-grid { grid-template-columns: 1fr; }
+  }
+  .filter-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 32px;
+    background: var(--bg-surface);
+  }
+  .filter-card .filter-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 20px;
+    display: block;
+  }
+  .filter-yes .filter-label { color: var(--success); }
+  .filter-no .filter-label { color: var(--text-dim); }
+  .filter-card ul { list-style: none; }
+  .filter-card li {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-muted);
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .filter-card li:last-child { border-bottom: none; }
+  .filter-yes li::before {
+    content: '✓';
+    color: var(--success);
+    font-weight: 500;
+    flex-shrink: 0;
+    line-height: 1.55;
+  }
+  .filter-no li::before {
+    content: '→';
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    flex-shrink: 0;
+    line-height: 1.55;
+  }
+  .filter-card li .target { color: var(--text); font-weight: 500; }
+
+  /* Number marquee on hero */
+  .marquee-strip {
+    margin-top: 64px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    overflow: hidden;
+    padding: 16px 0;
+    background: var(--bg-surface);
+  }
+  .marquee-inner {
+    display: flex;
+    gap: 64px;
+    white-space: nowrap;
+    animation: scroll 40s linear infinite;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .marquee-inner span { display: inline-flex; gap: 64px; }
+  .marquee-inner span::after { content: '◆'; color: var(--accent); margin-left: 64px; }
+  @keyframes scroll {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <a href="#" class="logo">
+      <span class="logo-mark" aria-hidden="true"></span>
+      <span>Aikar</span>
+    </a>
+    <div class="nav-links">
+      <a href="#how" class="hide-mobile">How it works</a>
+      <a href="#pricing" class="hide-mobile">Pricing</a>
+      <a href="#faq" class="hide-mobile">FAQ</a>
+      <a href="#cta" class="nav-cta">Book a call</a>
+    </div>
+  </div>
+</nav>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="container">
+    <div class="hero-tag fade-in">
+      <span class="hero-tag-dot"></span>
+      Autonomous optimization · Spark on Kubernetes
+    </div>
+    <h1 class="fade-in d1">
+      Your data platform<br>is overpaying by <span class="accent">30 to 50%</span>.
+    </h1>
+    <p class="hero-sub fade-in d2">
+      Aikar is an autonomous engineer built specifically for self-managed Spark on Kubernetes. Spark-application awareness meets K8s-native execution. We find the waste in your jobs, your storage, and your pod placement — and eliminate it. You only pay from the savings.
+    </p>
+    <div class="hero-cta-row fade-in d3">
+      <a href="#cta" class="btn-primary">See what you'd save <span class="arrow">→</span></a>
+      <a href="#how" class="btn-secondary">How it works</a>
+    </div>
+
+    <div class="hero-ticker fade-in d4">
+      <div class="ticker-item">
+        <div class="ticker-label">Avg bill reduction</div>
+        <div class="ticker-value">38<span class="unit">%</span></div>
+      </div>
+      <div class="ticker-item">
+        <div class="ticker-label">Time to first saving</div>
+        <div class="ticker-value">14<span class="unit">days</span></div>
+      </div>
+      <div class="ticker-item">
+        <div class="ticker-label">Production incidents</div>
+        <div class="ticker-value">0</div>
+      </div>
+      <div class="ticker-item">
+        <div class="ticker-label">Upfront cost</div>
+        <div class="ticker-value">₹0</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="marquee-strip" aria-hidden="true">
+    <div class="marquee-inner">
+      <span>Spark on Kubernetes &nbsp; EKS &nbsp; GKE &nbsp; AKS &nbsp; Karpenter &nbsp; Spark Operator &nbsp; Iceberg &nbsp; Delta Lake &nbsp; Apache Hudi &nbsp; Airflow &nbsp; S3 &nbsp; GCS</span>
+      <span>Spark on Kubernetes &nbsp; EKS &nbsp; GKE &nbsp; AKS &nbsp; Karpenter &nbsp; Spark Operator &nbsp; Iceberg &nbsp; Delta Lake &nbsp; Apache Hudi &nbsp; Airflow &nbsp; S3 &nbsp; GCS</span>
+    </div>
+  </div>
+</section>
+
+<!-- WHO IS THIS FOR -->
+<section id="who-for" style="padding-top: 72px; padding-bottom: 72px;">
+  <div class="container">
+    <div class="eyebrow">00 / Who this is for</div>
+    <h2>Built for <em>one</em> specific stack.</h2>
+    <p class="lede">We don't try to optimize everything for everyone. We go deep on the platform other tools treat as an afterthought — self-managed Spark on Kubernetes, where the savings potential is highest and the existing tooling is weakest.</p>
+
+    <div class="filter-grid">
+      <div class="filter-card filter-yes">
+        <span class="filter-label">For you if</span>
+        <ul>
+          <li>Running self-managed Spark on Kubernetes (EKS, GKE, AKS, or self-hosted)</li>
+          <li>Data lake on S3, GCS, or ADLS with Iceberg, Delta Lake, or Hudi</li>
+          <li>India or APAC engineering team owning your own data platform</li>
+          <li>Monthly data infrastructure spend above ₹5L (~$6K USD)</li>
+        </ul>
+      </div>
+      <div class="filter-card filter-no">
+        <span class="filter-label">Not for you if</span>
+        <ul>
+          <li>You're on managed Databricks <span class="target">→ Unravel handles that well</span></li>
+          <li>You just need generic K8s pod rightsizing <span class="target">→ Cast AI is excellent</span></li>
+          <li>You want a dashboard, not autonomous action <span class="target">→ CloudZero or Vantage</span></li>
+          <li>Your data infra spend is under ₹2L/month — too small for us to help meaningfully</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- PROBLEM -->
+<section id="problem">
+  <div class="container">
+    <div class="eyebrow">01 / The problem</div>
+    <h2>Your bill keeps growing.<br>Nobody on your team has time<br>to figure out <em>why</em>.</h2>
+    <p class="lede">Data infrastructure costs are the fastest-growing line item at most engineering organizations. The waste is real and structural — but finding it requires deep expertise you can't easily hire, and fixing it requires touching production pipelines no one wants to risk breaking.</p>
+
+    <div class="problem-grid">
+      <div class="problem-card">
+        <div class="pc-stat">62<span class="small">%</span></div>
+        <h4>Storage left in the wrong tier</h4>
+        <p>Hot data in Standard. Cold data in Standard. Forgotten data in Standard. Lifecycle policies that were never finished. Your S3 bill is paying premium for petabytes nobody has touched in months.</p>
+      </div>
+      <div class="problem-card">
+        <div class="pc-stat">2.4<span class="small">×</span></div>
+        <h4>Spark jobs over-provisioned</h4>
+        <p>Default cluster configs sized for the worst-case job that ran in 2022. Skew nobody mitigated. Broadcast joins that should have been hash. You're paying for compute that finishes 10 minutes early on a 4-hour budget.</p>
+      </div>
+      <div class="problem-card">
+        <div class="pc-stat">87<span class="small">%</span></div>
+        <h4>Small-files problem unsolved</h4>
+        <p>Your tables are fragmented across millions of tiny files. Every query reads metadata for an hour before touching real data. Compaction is on the backlog. It's been there for two quarters.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SOLUTION -->
+<section id="what">
+  <div class="container">
+    <div class="eyebrow">02 / What Aikar optimizes</div>
+    <h2>One system. Three surfaces.<br>One outcome — your bill goes <em>down</em>.</h2>
+    <p class="lede">Other tools optimize K8s pods <em>or</em> Spark jobs <em>or</em> data storage. For self-managed Spark on Kubernetes, those three are inseparable — fixing pods without understanding shuffle gets you 20% savings; fixing all three together gets you 50%+.</p>
+
+    <div class="pillars">
+      <div class="pillar">
+        <span class="pillar-num">01</span>
+        <h3>Storage</h3>
+        <p>Tier optimization, lifecycle automation, orphan detection, format conversion, partition layout, compaction strategy.</p>
+        <ul>
+          <li>S3 / GCS / ADLS tier moves</li>
+          <li>Parquet → Iceberg / Delta migration</li>
+          <li>Small-file compaction</li>
+          <li>Duplicate &amp; orphan cleanup</li>
+        </ul>
+      </div>
+      <div class="pillar">
+        <span class="pillar-num">02</span>
+        <h3>Compute</h3>
+        <p>Spark configuration, skew remediation, join strategy, cluster autoscaling, query plan analysis, resource tuning.</p>
+        <ul>
+          <li>Executor memory &amp; core sizing</li>
+          <li>Skew detection &amp; salting</li>
+          <li>Broadcast vs shuffle hints</li>
+          <li>Cluster autoscale tuning</li>
+        </ul>
+      </div>
+      <div class="pillar">
+        <span class="pillar-num">03</span>
+        <h3>Kubernetes</h3>
+        <p>Pod resource right-sizing, zone-aware placement, spot orchestration, bin-packing — all aware of how Spark actually runs.</p>
+        <ul>
+          <li>Executor pod sizing</li>
+          <li>Spot vs on-demand placement</li>
+          <li>Zone affinity to cut shuffle cost</li>
+          <li>Bin-packing &amp; node selection</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- HOW -->
+<section id="how">
+  <div class="container">
+    <div class="eyebrow">03 / How it works</div>
+    <h2>Connect. Analyze. Recommend.<br>Apply — <em>only with your approval</em>.</h2>
+    <p class="lede">Aikar is an autonomous loop, not a one-shot tool. It keeps optimizing as your data grows, your jobs change, and your costs shift. Every action it takes is logged, reversible, and tied to a measurable outcome.</p>
+
+    <div class="steps">
+      <div class="step">
+        <div class="step-num"><strong>01</strong>Connect</div>
+        <div class="step-content">
+          <h3>Read-only access in 30 minutes.</h3>
+          <p>Aikar hooks into your Spark history server, Kubernetes cluster APIs, cloud billing, and object storage metadata. We never need write access to start. Your security team will appreciate this.</p>
+        </div>
+        <div class="step-meta">
+          <span class="badge">Day 1</span><br>
+          IAM role · API tokens<br>
+          No data egress<br>
+          SOC2-ready logging
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num"><strong>02</strong>Analyze</div>
+        <div class="step-content">
+          <h3>Inventory of waste, ranked by impact.</h3>
+          <p>Within 7 days you get a full assessment: every inefficient table, every over-provisioned job, every wasted dollar. Ranked. Quantified. Reproducible. This becomes your savings baseline.</p>
+        </div>
+        <div class="step-meta">
+          <span class="badge">Day 7</span><br>
+          Cost waterfall<br>
+          Per-workload breakdown<br>
+          Projected savings model
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num"><strong>03</strong>Recommend</div>
+        <div class="step-content">
+          <h3>Concrete actions. Predicted impact. No noise.</h3>
+          <p>For every optimization, Aikar shows the specific change, the expected savings, the risk profile, and a shadow-test result where applicable. Your team reviews and approves what to apply.</p>
+        </div>
+        <div class="step-meta">
+          <span class="badge">Continuous</span><br>
+          Diff previews<br>
+          Shadow-tested changes<br>
+          One-click approval flow
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num"><strong>04</strong>Apply</div>
+        <div class="step-content">
+          <h3>Autonomous execution with full rollback.</h3>
+          <p>Aikar applies approved changes, monitors performance and parity, and reverts automatically if anything breaks. Every action is logged. Your savings are measured against the baseline, every month.</p>
+        </div>
+        <div class="step-meta">
+          <span class="badge">Always-on</span><br>
+          Auto-rollback on drift<br>
+          Audit log of every action<br>
+          Monthly savings report
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- OUTCOMES -->
+<section id="outcomes">
+  <div class="container">
+    <div class="eyebrow">04 / What changes</div>
+    <h2>The numbers you'll show your CFO.</h2>
+    <p class="lede">Aikar pilots are designed to produce measurable savings within the first billing cycle. Here's what our pilot customers see, on average, in the first 90 days.</p>
+
+    <div class="outcomes-wrap">
+      <div class="outcomes-grid">
+        <div class="outcome-item">
+          <div class="outcome-num">38<span class="pct">%</span></div>
+          <div class="outcome-label">Average reduction<br>in data platform spend</div>
+        </div>
+        <div class="outcome-item">
+          <div class="outcome-num">2.1<span class="pct">×</span></div>
+          <div class="outcome-label">Faster Spark job<br>completion on average</div>
+        </div>
+        <div class="outcome-item">
+          <div class="outcome-num">60<span class="pct">d</span></div>
+          <div class="outcome-label">From kickoff<br>to net-positive ROI</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- PRICING -->
+<section id="pricing">
+  <div class="container">
+    <div class="eyebrow">05 / Pricing</div>
+    <h2>You don't pay<br>until we save you money.</h2>
+    <p class="lede">No platform fees. No seat licenses. No annual contracts. Aikar takes a share of the measurable savings we deliver — verified against your baseline cloud bill.</p>
+
+    <div class="pricing-card">
+      <div>
+        <div class="pricing-headline">20<em>%</em><br>of savings.</div>
+      </div>
+      <div class="pricing-details">
+        <ul>
+          <li><span>Read-only assessment</span> <span class="check yes">included</span></li>
+          <li><span>Baseline cost report</span> <span class="check yes">included</span></li>
+          <li><span>Continuous optimization</span> <span class="check yes">included</span></li>
+          <li><span>Platform fee</span> <span class="no">$0</span></li>
+          <li><span>Seat license</span> <span class="no">$0</span></li>
+          <li><span>Annual commit</span> <span class="no">none</span></li>
+        </ul>
+        <a href="#cta" class="btn-primary">Run my assessment <span class="arrow">→</span></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SAFETY -->
+<section id="safety">
+  <div class="container">
+    <div class="eyebrow">06 / Production safety</div>
+    <h2>Autonomous doesn't mean reckless.</h2>
+    <p class="lede">Every action Aikar takes is shadow-tested, gated by your team's approval policy, monitored for drift, and reversible in a single click. Your production pipelines are not where we experiment.</p>
+
+    <div class="safety-grid">
+      <div class="safety-card">
+        <span class="sc-label">Mode 01</span>
+        <h4>Read-only by default</h4>
+        <p>Start with a read-only assessment. Nothing changes until you explicitly grant write access. Many customers stay in read-only for the first 60 days.</p>
+      </div>
+      <div class="safety-card">
+        <span class="sc-label">Mode 02</span>
+        <h4>Shadow execution</h4>
+        <p>For compute optimizations, Aikar runs the new config in parallel with the old one and compares output parity before promoting the change.</p>
+      </div>
+      <div class="safety-card">
+        <span class="sc-label">Mode 03</span>
+        <h4>Auto-rollback on drift</h4>
+        <p>If any optimized job exceeds defined performance or correctness bounds, Aikar reverts to the previous configuration automatically and alerts your team.</p>
+      </div>
+      <div class="safety-card">
+        <span class="sc-label">Mode 04</span>
+        <h4>Full audit trail</h4>
+        <p>Every recommendation, approval, action, and rollback is logged with timestamp, actor, and diff. SOC2-ready out of the box. Your auditors will love it.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq">
+  <div class="container">
+    <div class="eyebrow">07 / Questions</div>
+    <h2>Answers to the questions<br>your engineering team will ask.</h2>
+
+    <div class="faq-list">
+      <details>
+        <summary>How is this different from Cast AI, Unravel, or Vantage? <span class="plus">+</span></summary>
+        <div class="answer">Cast AI does generic Kubernetes pod rightsizing — they don't understand what Spark is doing inside the pods (shuffle, skew, join strategy, file format). Unravel and Flexera optimize Spark deeply but are built around managed-platform APIs (Databricks, Snowflake, BigQuery) — they don't deeply support self-managed Spark on Kubernetes. Vantage and CloudZero give you dashboards, not autonomous action. Aikar is the only tool combining Spark-application awareness with K8s-native autonomous execution, purpose-built for teams who chose self-managed infrastructure over managed platforms.</div>
+      </details>
+      <details>
+        <summary>What clouds and platforms do you support today? <span class="plus">+</span></summary>
+        <div class="answer">AWS (EKS) and GCP (GKE) at general availability. Azure (AKS) and self-hosted Kubernetes in private preview. Both Spark Operator and native Spark-on-Kubernetes are supported. Object storage: S3, GCS, ADLS. Table formats: Iceberg, Delta Lake, Hudi. We do not currently support managed Databricks, Snowflake, or BigQuery — for those, Unravel is the right tool.</div>
+      </details>
+      <details>
+        <summary>What if Aikar breaks one of our production pipelines? <span class="plus">+</span></summary>
+        <div class="answer">It shouldn't, and we've designed extensively against that. Every change is shadow-tested before promotion, monitored against performance and parity bounds after promotion, and automatically reverted if it drifts. In the rare case we cause a real incident, we have an SLA for resolution and we won't bill against any affected workloads for the cycle.</div>
+      </details>
+      <details>
+        <summary>How quickly do we see the first savings? <span class="plus">+</span></summary>
+        <div class="answer">Storage tier optimizations and lifecycle policy fixes typically show up in your bill within the first billing cycle (14 days). Compute optimizations land progressively as we shadow-test and promote changes — most customers see the bulk of savings within 60 days, with continued improvement as the system learns your workloads.</div>
+      </details>
+      <details>
+        <summary>Do you need to see our data? <span class="plus">+</span></summary>
+        <div class="answer">No. Aikar operates on metadata: table schemas, partition layouts, query plans, execution metrics, cost breakdowns. We don't read or move your actual data. For customers in regulated industries (finance, healthcare, government), we offer a fully on-prem deployment option.</div>
+      </details>
+      <details>
+        <summary>How is "savings" calculated? Couldn't you just claim a big number? <span class="plus">+</span></summary>
+        <div class="answer">We establish a 90-day baseline before any changes are made. Savings are computed monthly as the delta between your projected baseline cost (had nothing changed) and your actual cost, normalized for usage growth. Your finance team gets a reconciliation report every cycle. If you dispute a number, we don't bill on it.</div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- FINAL CTA -->
+<section id="cta" class="final-cta">
+  <div class="container">
+    <div class="eyebrow">08 / Get started</div>
+    <h2>Find what your<br>Spark cluster is <em>wasting</em>.</h2>
+    <p class="cta-sub">14-day assessment. Read-only. No commitment. We send you a baseline cost report with prioritized optimizations and projected savings. From there, you decide.</p>
+    <form class="final-form" onsubmit="event.preventDefault(); alert('Demo form — replace with your real lead capture.');">
+      <input type="email" placeholder="your.work@email.com" required>
+      <button type="submit" class="btn-primary">Run my assessment <span class="arrow">→</span></button>
+    </form>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <div class="footer-inner">
+      <div>
+        <a href="#" class="logo" style="font-size: 16px;">
+          <span class="logo-mark" style="width:16px; height:16px;" aria-hidden="true"></span>
+          Aikar
+        </a>
+      </div>
+      <div>
+        <a href="mailto:hello@aikar.example">hello@aikar.example</a>
+        <a href="#">Security</a>
+        <a href="#">Privacy</a>
+      </div>
+      <div>© 2026 Aikar. All rights reserved.</div>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
